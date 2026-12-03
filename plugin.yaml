@@ -1,7 +1,7 @@
 name: shunt
 label: Shunt
 kind: standalone
-version: 1.0.0
+version: 1.0.1
 author: CastIronPlatypus
 license: MIT
 homepage: https://github.com/CastIronPlatypus/hermes-shunt

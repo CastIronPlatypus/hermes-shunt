@@ -472,7 +472,7 @@ def _bulk_read(args: dict, task_id: str = "", **_: Any) -> str:
         _stats["bulk_reads"] += 1
         _stats["bulk_chars"] += total
     model = getattr(resp, "model", "") or "auxiliary.shunt"
-    return f"[bulk_read via {model} over {len(resolved)} file(s), {total:,} chars kept out of context]\n{answer}"
+    return f"[bulk_read via {model} over {len(resolved)} file(s), {total:,} chars sent to the cheap model instead of the main context]\n{answer}"
 
 
 # ---------------------------------------------------------------- /shunt command
