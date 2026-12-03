@@ -1,0 +1,94 @@
+name: shunt
+label: Shunt
+kind: standalone
+version: 1.0.0
+author: CastIronPlatypus
+license: MIT
+homepage: https://github.com/CastIronPlatypus/hermes-shunt
+description: >
+  Saves tokens by routing large-file reads to a cheap model. Raw reads of big files (read_file,
+  terminal cat/sed/awk/python, execute_code open()) are blocked and redirected to the bulk_read
+  tool, which answers a question about the files with a cheaper model and returns only the
+  answer. Ranged reads unlock once bulk_read has covered a file. Hermes port of Spotify's Claude
+  Code "shunt" plugin. A reasonable barrier, not a sandbox.
+tags: [tokens, cost, routing, files]
+provides_tools: [bulk_read]
+provides_hooks: [pre_tool_call, transform_tool_result]
+
+config_schema:
+  mode:
+    type: str
+    label: Mode
+    description: "enforce = block large raw reads; warn = allow them but nudge toward bulk_read; off = do nothing (bulk_read still works)."
+    choices: [enforce, warn, off]
+    default: enforce
+  min_lines:
+    type: int
+    label: Large-file threshold (lines)
+    description: Files with more lines than this count as large and are gated.
+    default: 350
+  max_range:
+    type: int
+    label: Max ranged read (lines)
+    description: Largest offset/limit window (or head/tail/sed range) allowed on a large file. Bigger read_file limits are clamped to this.
+    default: 200
+  require_bulk_read_first:
+    type: bool
+    label: Require bulk_read before ranged reads
+    description: When on, even small ranged reads of a large file are blocked until bulk_read has covered that file this session.
+    default: true
+  gate_read_file:
+    type: bool
+    label: Gate read_file
+    default: true
+  gate_terminal:
+    type: bool
+    label: Gate terminal readers
+    description: Block cat/less/sed/awk/python -c/redirects etc. on large files.
+    default: true
+  gate_execute_code:
+    type: bool
+    label: Gate execute_code
+    description: Block execute_code scripts that open() a large file by literal path.
+    default: true
+  gate_search:
+    type: bool
+    label: Clamp search context
+    description: Clamp search_files context and block grep/rg with huge -A/-B/-C.
+    default: true
+  max_search_context:
+    type: int
+    label: Max search context (lines)
+    default: 5
+  exempt_paths:
+    type: list
+    label: Exempt paths (globs)
+    description: 'Glob patterns never gated, e.g. ["*.md", "**/CHANGELOG*", "/etc/*"]. Matched against the absolute path and the file name.'
+    default: []
+  max_tokens:
+    type: int
+    label: bulk_read answer max tokens
+    default: 4000
+  temperature:
+    type: float
+    label: bulk_read temperature
+    default: 0.2
+  timeout:
+    type: int
+    label: bulk_read timeout (seconds)
+    default: 180
+  max_bulk_chars:
+    type: int
+    label: bulk_read input cap (chars)
+    description: Total characters across all files in one bulk_read call. Larger requests are refused with a hint to split.
+    default: 600000
+  line_numbers:
+    type: bool
+    label: Number lines sent to the cheap model
+    description: Lets the cheap model cite exact file:line locations.
+    default: true
+  analyst_instructions:
+    type: str
+    label: bulk_read analyst instructions
+    description: Custom instructions for the cheap reader model. Blank = built-in terse code-analyst instructions.
+    default: ""
