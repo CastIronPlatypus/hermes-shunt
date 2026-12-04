@@ -141,3 +141,48 @@ def test_command(files):
 def test_bulk_read_validation(files):
     assert "required" in shunt._bulk_read({"question": "", "paths": []})
     assert "not found" in shunt._bulk_read({"question": "q", "paths": ["nope.py"]})
+
+class FakeResp:
+    def __init__(self, model):
+        self.text, self.model = "- answer", model
+
+
+class FakeLlm:
+    def __init__(self, trusted):
+        self.trusted, self.calls = trusted, []
+
+    def complete(self, messages, **kw):
+        self.calls.append(kw)
+        if ("model" in kw or "provider" in kw) and not self.trusted:
+            raise PermissionError("not trusted")
+        return FakeResp(kw.get("model", "aux-default"))
+
+
+def test_bulk_read_model_setting(files):
+    big, _, _ = files
+    ctx = FakeCtx(model="cheap-1", provider="openrouter")
+    ctx.llm = FakeLlm(trusted=True)
+    shunt._ctx = ctx
+    out = shunt._bulk_read({"question": "q", "paths": [str(big)]})
+    assert out.startswith("[bulk_read via cheap-1 over")
+    assert ctx.llm.calls[0]["provider"] == "openrouter" and ctx.llm.calls[0]["task"] == "shunt"
+    assert str(big.resolve()) in shunt._earned
+
+
+def test_bulk_read_model_setting_untrusted_falls_back(files):
+    big, _, _ = files
+    ctx = FakeCtx(model="cheap-1")
+    ctx.llm = FakeLlm(trusted=False)
+    shunt._ctx = ctx
+    out = shunt._bulk_read({"question": "q", "paths": [str(big)]})
+    assert "aux-default" in out and "ignored" in out
+    assert "model" not in ctx.llm.calls[1]
+
+
+def test_bulk_read_no_override(files):
+    big, _, _ = files
+    ctx = FakeCtx()
+    ctx.llm = FakeLlm(trusted=False)
+    shunt._ctx = ctx
+    assert "aux-default" in shunt._bulk_read({"question": "q", "paths": [str(big)]})
+    assert "model" not in ctx.llm.calls[0]

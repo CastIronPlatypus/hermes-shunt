@@ -25,20 +25,31 @@ hermes plugins install CastIronPlatypus/hermes-shunt
 hermes plugins enable shunt
 ```
 
-Then choose the cheap model. Shunt registers an auxiliary task called **Shunt bulk reader**, so you can pick its model in the usual auxiliary-model picker or from the command line:
+Then choose the cheap model that reads the files. There are two ways:
+
+**A. Plugin settings (Desktop: Capabilities → Plugins → Shunt → Reader provider / Reader model).** Hermes makes a plugin opt in before it can pick its own model, so allow that once:
+
+```bash
+hermes config set plugins.entries.shunt.llm.allow_model_override true
+hermes config set plugins.entries.shunt.llm.allow_provider_override true
+hermes config set plugins.entries.shunt.settings.provider anthropic
+hermes config set plugins.entries.shunt.settings.model claude-haiku-4-5
+```
+
+**B. The auxiliary-model picker.** Shunt registers an auxiliary task called **Shunt bulk reader**, so it shows up wherever you pick auxiliary models:
 
 ```bash
 hermes config set auxiliary.shunt.provider anthropic
 hermes config set auxiliary.shunt.model claude-haiku-4-5
 ```
 
-If neither is set, `bulk_read` uses Hermes's auxiliary auto-routing.
+The plugin settings win when they're set and allowed. If they're set but not allowed, `bulk_read` says so in its output and falls back to B. If neither is set, `bulk_read` uses Hermes's auxiliary auto-routing.
 
 Hooks go live in a running gateway right away. The `bulk_read` tool appears in **new** sessions.
 
 ## Settings
 
-All settings live under `plugins.entries.shunt.settings` and can be edited in the Desktop Plugins hub (**Capabilities → Plugins → Shunt**) or with `hermes plugins config shunt`. The cheap model itself is `auxiliary.shunt.provider` / `auxiliary.shunt.model`.
+All settings live under `plugins.entries.shunt.settings` and can be edited in the Desktop Plugins hub (**Capabilities → Plugins → Shunt**) or with `hermes plugins config shunt`.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -49,6 +60,7 @@ All settings live under `plugins.entries.shunt.settings` and can be edited in th
 | `gate_read_file` / `gate_terminal` / `gate_execute_code` / `gate_search` | `true` | Turns each gate on or off. |
 | `max_search_context` | `5` | Clamp for `search_files` context and the `grep -A/-B/-C` limit. |
 | `exempt_paths` | `[]` | Globs that are never gated, e.g. `["*.md", "**/CHANGELOG*"]`. |
+| `provider` / `model` | blank | Cheap reader model. Needs `plugins.entries.shunt.llm.allow_provider_override` / `allow_model_override: true`. Blank = the **Shunt bulk reader** auxiliary model. |
 | `max_tokens` | `4000` | Answer length cap. |
 | `temperature` | `0.2` | Sampling temperature for the cheap model. |
 | `timeout` | `180` | Seconds before a `bulk_read` call gives up. |

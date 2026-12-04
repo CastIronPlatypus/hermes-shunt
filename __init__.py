@@ -41,6 +41,8 @@ DEFAULTS: dict[str, Any] = {
     "gate_search": True,
     "max_search_context": 5,
     "exempt_paths": [],
+    "provider": "",
+    "model": "",
     "max_tokens": 4000,
     "temperature": 0.2,
     "timeout": 180,
@@ -457,12 +459,20 @@ def _bulk_read(args: dict, task_id: str = "", **_: Any) -> str:
         {"role": "system", "content": str(_cfg("analyst_instructions") or "").strip() or DEFAULT_SYSTEM},
         {"role": "user", "content": "\n\n".join(parts) + f"\n\nQuestion: {question}"},
     ]
+    call = dict(task="shunt", purpose="shunt bulk_read", temperature=float(_cfg("temperature")),
+                max_tokens=int(_cfg("max_tokens")), timeout=float(_cfg("timeout")))
+    override = {k: str(_cfg(k) or "").strip() for k in ("provider", "model")}
+    override = {k: v for k, v in override.items() if v}
+    note = ""
     try:
-        resp = _ctx.llm.complete(
-            messages, task="shunt", purpose="shunt bulk_read",
-            temperature=float(_cfg("temperature")), max_tokens=int(_cfg("max_tokens")),
-            timeout=float(_cfg("timeout")),
-        )
+        try:
+            resp = _ctx.llm.complete(messages, **call, **override)
+        except PermissionError as exc:  # PluginLlmTrustError: override not opted in
+            if not override:
+                raise
+            note = f" (model/provider setting ignored: {exc} Fell back to auxiliary.shunt.)"
+            logger.warning("shunt: %s", exc)
+            resp = _ctx.llm.complete(messages, **call)
         answer = (resp.text or "").strip()
     except Exception as exc:
         logger.warning("shunt bulk_read failed: %s", exc)
@@ -472,7 +482,7 @@ def _bulk_read(args: dict, task_id: str = "", **_: Any) -> str:
         _stats["bulk_reads"] += 1
         _stats["bulk_chars"] += total
     model = getattr(resp, "model", "") or "auxiliary.shunt"
-    return f"[bulk_read via {model} over {len(resolved)} file(s), {total:,} chars sent to the cheap model instead of the main context]\n{answer}"
+    return f"[bulk_read via {model}{note} over {len(resolved)} file(s), {total:,} chars sent to the cheap model instead of the main context]\n{answer}"
 
 
 # ---------------------------------------------------------------- /shunt command
@@ -482,7 +492,7 @@ def _status() -> str:
     return (
         f"shunt: mode={_mode()} threshold={_min_lines()} lines, max range={_max_range()}, "
         f"require bulk_read first={_cfg('require_bulk_read_first')}, "
-        "model=auxiliary.shunt\n"
+        f"model={_cfg('model') or 'auxiliary.shunt'}\n"
         f"this process: {s['blocked']} blocked, {s['warned']} warned, {s['clamped']} clamped, "
         f"{s['bulk_reads']} bulk_reads ({s['bulk_chars']:,} chars, ~{s['bulk_chars'] // 4:,} tokens "
         f"kept out of the main model), {len(_earned)} files unlocked"

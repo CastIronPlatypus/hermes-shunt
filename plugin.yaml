@@ -1,7 +1,7 @@
 name: shunt
 label: Shunt
 kind: standalone
-version: 1.0.1
+version: 1.1.0
 author: CastIronPlatypus
 license: MIT
 homepage: https://github.com/CastIronPlatypus/hermes-shunt
@@ -65,6 +65,16 @@ config_schema:
     label: Exempt paths (globs)
     description: 'Glob patterns never gated, e.g. ["*.md", "**/CHANGELOG*", "/etc/*"]. Matched against the absolute path and the file name.'
     default: []
+  provider:
+    type: str
+    label: Reader provider
+    description: "Provider for the cheap file-reading model, e.g. anthropic, openrouter, openai, google. Blank = use the 'Shunt bulk reader' auxiliary model setting. Requires plugins.entries.shunt.llm.allow_provider_override: true."
+    default: ""
+  model:
+    type: str
+    label: Reader model
+    description: "Cheap model that reads the files, e.g. claude-haiku-4-5, anthropic/claude-haiku-4.5 (OpenRouter), gpt-5-mini, gemini-2.5-flash. Blank = the 'Shunt bulk reader' auxiliary model setting. Requires plugins.entries.shunt.llm.allow_model_override: true."
+    default: ""
   max_tokens:
     type: int
     label: bulk_read answer max tokens
