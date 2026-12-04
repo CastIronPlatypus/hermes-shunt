@@ -1,13 +1,13 @@
 name: shunt
 label: Shunt
 kind: standalone
-version: 1.1.0
+version: 1.2.0
 author: CastIronPlatypus
 license: MIT
 homepage: https://github.com/CastIronPlatypus/hermes-shunt
 description: >
-  Saves tokens by routing large-file reads to a cheap model. Raw reads of big files (read_file,
-  terminal cat/sed/awk/python, execute_code open()) are blocked and redirected to the bulk_read
+  Saves tokens by routing large-file reads to a cheap model. Raw reads of big files (read_file and
+  terminal cat/head/tail/less/more) are blocked and redirected to the bulk_read
   tool, which answers a question about the files with a cheaper model and returns only the
   answer. Ranged reads unlock once bulk_read has covered a file. Hermes port of Spotify's Claude
   Code "shunt" plugin. A reasonable barrier, not a sandbox.
@@ -36,7 +36,7 @@ config_schema:
     type: bool
     label: Require bulk_read before ranged reads
     description: When on, even small ranged reads of a large file are blocked until bulk_read has covered that file this session.
-    default: true
+    default: false
   gate_read_file:
     type: bool
     label: Gate read_file
@@ -44,22 +44,8 @@ config_schema:
   gate_terminal:
     type: bool
     label: Gate terminal readers
-    description: Block cat/less/sed/awk/python -c/redirects etc. on large files.
+    description: Block cat/head/tail/less/more on a large file (commands with pipes or redirects are allowed), like Spotify's shunt.
     default: true
-  gate_execute_code:
-    type: bool
-    label: Gate execute_code
-    description: Block execute_code scripts that open() a large file by literal path.
-    default: true
-  gate_search:
-    type: bool
-    label: Clamp search context
-    description: Clamp search_files context and block grep/rg with huge -A/-B/-C.
-    default: true
-  max_search_context:
-    type: int
-    label: Max search context (lines)
-    default: 5
   exempt_paths:
     type: list
     label: Exempt paths (globs)

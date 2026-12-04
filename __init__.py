@@ -23,7 +23,6 @@ import json
 import logging
 import os
 import re
-import shlex
 import threading
 from pathlib import Path
 from typing import Any, Optional
@@ -34,12 +33,9 @@ DEFAULTS: dict[str, Any] = {
     "mode": "enforce",
     "min_lines": 350,
     "max_range": 200,
-    "require_bulk_read_first": True,
+    "require_bulk_read_first": False,
     "gate_read_file": True,
     "gate_terminal": True,
-    "gate_execute_code": True,
-    "gate_search": True,
-    "max_search_context": 5,
     "exempt_paths": [],
     "provider": "",
     "model": "",
@@ -238,147 +234,36 @@ def _gate_read_file(args: dict, tcid: str) -> Optional[dict]:
     return None
 
 
-# ---------------------------------------------------------------- search_files
-
-def _gate_search_files(args: dict, tcid: str) -> Optional[dict]:
-    try:
-        ctx = int(args.get("context") or 0)
-    except (TypeError, ValueError):
-        return None
-    cap = int(_cfg("max_search_context"))
-    if ctx > cap and _mode() == "enforce":
-        return _clamp({"context": cap})
-    return None
-
-
 # ---------------------------------------------------------------- terminal
+# Mirrors Spotify's check-bash-read: only commands that START with a pager/reader, no pipes, no
+# redirects; the first non-flag argument is the file.
 
-_READER_CMDS = {
-    "cat", "tac", "less", "more", "most", "bat", "batcat", "nl", "sed", "awk", "gawk", "mawk", "cut",
-    "strings", "xxd", "od", "hexdump", "base64", "view", "vim", "vi", "nvim", "emacs", "nano",
-    "python", "python3", "perl", "ruby", "node", "deno", "bun", "pr", "fold", "column", "paste",
-    "rev", "tee", "jq", "yq", "sort", "uniq", "iconv", "dd", "cp", "install", "rsync", "diff",
-}
-_WRAPPERS = {"sudo", "command", "exec", "env", "nice", "time", "xargs", "nohup", "stdbuf", "timeout"}
-_HEAD_TAIL = {"head", "tail"}
-_SEARCH_CMDS = {"grep", "rg", "ag", "egrep", "fgrep", "ack"}
-_CTX_FLAG = re.compile(r"^-(?:[ABC]|-context|-after-context|-before-context)=?(\d*)$")
-_SEGMENT_SPLIT = re.compile(r"\|\||&&|[|;&\n]|\$\(|`")
-_SED_RANGE = re.compile(r"^(\d+)\s*(?:,\s*(\d+|\+\d+))?\s*p$")
-
-
-def _head_tail_n(tokens: list[str]) -> Optional[int]:
-    """Explicit line count of a head/tail invocation, or None (default 10 lines)."""
-    for i, t in enumerate(tokens):
-        m = re.match(r"^-(?:n)?(\d+)$", t) or re.match(r"^--lines=\+?(\d+)$", t) or re.match(r"^-n\+?(\d+)$", t)
-        if m:
-            return int(m.group(1))
-        if t in ("-n", "--lines", "-c", "--bytes") and i + 1 < len(tokens):
-            v = tokens[i + 1].lstrip("+-")
-            return int(v) if v.isdigit() else 10**9
-    return None
-
-
-def _sed_range_len(tokens: list[str]) -> Optional[int]:
-    """Line count of a plain `sed -n 'A,Bp'` print, else None."""
-    if "-n" not in tokens and "--quiet" not in tokens:
-        return None
-    for t in tokens:
-        m = _SED_RANGE.match(t.strip())
-        if m:
-            a, b = int(m.group(1)), m.group(2)
-            if b is None:
-                return 1
-            return int(b[1:]) + 1 if b.startswith("+") else max(0, int(b) - a + 1)
-    return None
-
-
-def _files_in(tokens: list[str], cwd: Optional[str]) -> Optional[tuple[Path, int]]:
-    candidates = list(tokens)
-    for t in tokens:  # inline code: python -c "open('x')" etc.
-        candidates += re.findall(r"""['"]([^'"\s]+)['"]""", t)
-    for t in candidates:
-        hit = _large(t, cwd)
-        if hit:
-            return hit
-    return None
+_BASH_READ = re.compile(r"^(cat|head|tail|less|more)\s+")
 
 
 def _gate_terminal(args: dict, tcid: str) -> Optional[dict]:
     cmd = args.get("command")
-    if not isinstance(cmd, str) or not cmd.strip():
+    if not isinstance(cmd, str):
         return None
-    cwd = args.get("workdir") or None
-    for m in re.finditer(r"(?<![<\d])<\s*([^\s<>|;&()]+)", cmd):  # input redirect: tool < big.py
-        hit = _large(m.group(1).strip("'\""), cwd)
-        if hit:
-            return _verdict(f"input redirect from {hit[0]} ({hit[1]} lines).", tcid)
-    gate_search = _cfg("gate_search")
-    max_ctx = int(_cfg("max_search_context"))
-    for seg in _SEGMENT_SPLIT.split(cmd):
-        try:
-            tokens = shlex.split(seg, posix=True)
-        except ValueError:
-            tokens = seg.split()
-        while tokens and (re.match(r"^\w+=", tokens[0]) or os.path.basename(tokens[0]) in _WRAPPERS):
-            tokens.pop(0)
-        if not tokens:
-            continue
-        prog, rest = os.path.basename(tokens[0]), tokens[1:]
-        if prog in _SEARCH_CMDS:
-            if not gate_search:
-                continue
-            for i, t in enumerate(rest):
-                m = _CTX_FLAG.match(t)
-                if m:
-                    val = m.group(1) or (rest[i + 1] if i + 1 < len(rest) else "0")
-                    if val.isdigit() and int(val) > max_ctx:
-                        return _verdict(f"`{prog}` with {val} lines of context is a bulk read in disguise.", tcid)
-            continue
-        ranged: Optional[int] = None
-        if prog in _HEAD_TAIL:
-            ranged = _head_tail_n(rest)
-            ranged = 10 if ranged is None else ranged
-        elif prog == "sed":
-            ranged = _sed_range_len(rest)
-        elif prog not in _READER_CMDS:
-            continue
-        hit = _files_in(rest, cwd)
-        if not hit:
-            continue
-        p, n = hit
-        if ranged is not None and ranged <= _max_range():
-            if prog in _HEAD_TAIL and ranged <= 50:
-                continue  # a peek at the top/bottom is always fine
-            if _earned_ok(p):
-                continue
-            return _verdict(f"ranged `{prog}` on {p} ({n} lines) before bulk_read.", tcid)
-        return _verdict(f"`{prog}` on {p} ({n} lines).", tcid)
-    return None
-
-
-# ---------------------------------------------------------------- execute_code
-
-_PY_READ = re.compile(r"\b(open|read_text|read_bytes|read_file|readlines|loadtxt|read_csv|io\.open|codecs\.open)\s*\(")
-_PY_STR = re.compile(r"""(?:[rbfu]{0,2})(['"])([^'"\n]{1,512})\1""")
-
-
-def _gate_execute_code(args: dict, tcid: str) -> Optional[dict]:
-    code = args.get("code")
-    if not isinstance(code, str) or not _PY_READ.search(code):
+    cmd = cmd.strip()
+    if "|" in cmd or ">" in cmd:
+        return None  # piped = targeted read; redirect = not reading into context
+    m = _BASH_READ.match(cmd)
+    if not m:
         return None
-    for m in _PY_STR.finditer(code):
-        hit = _large(m.group(2))
+    for arg in cmd[m.end():].split():
+        if arg.startswith("-"):
+            continue
+        hit = _large(arg.strip("'\""), args.get("workdir") or None)
         if hit:
-            return _verdict(f"execute_code reads {hit[0]} ({hit[1]} lines).", tcid)
+            return _verdict(f"`{m.group(1)}` on {hit[0]} ({hit[1]} lines).", tcid)
+        return None
     return None
 
 
 _GATES = {
     "read_file": ("gate_read_file", _gate_read_file),
-    "search_files": ("gate_search", _gate_search_files),
     "terminal": ("gate_terminal", _gate_terminal),
-    "execute_code": ("gate_execute_code", _gate_execute_code),
 }
 
 

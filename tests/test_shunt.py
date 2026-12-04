@@ -50,48 +50,45 @@ def test_read_file(files):
     assert act("read_file", {"path": str(big)}) == "block"
     assert act("read_file", {"path": "big.py"}) == "block"  # relative path
     assert act("read_file", {"path": str(small)}) == "allow"
-    assert act("read_file", {"path": str(big), "offset": 100, "limit": 50}) == "block"  # not earned
-    shunt._earned.add(str(big.resolve()))
-    assert act("read_file", {"path": str(big)}) == "block"  # whole file still blocked
+    # Spotify's rule: a targeted read (offset/limit) goes straight through
     assert act("read_file", {"path": str(big), "offset": 100, "limit": 50}) == "allow"
     r = shunt._on_pre_tool_call("read_file", {"path": str(big), "offset": 1, "limit": 900})
     assert r == {"action": "modify", "args": {"limit": 200}}
 
 
+def test_read_file_require_bulk_read_first(files):
+    big, _, _ = files
+    shunt._ctx = FakeCtx(require_bulk_read_first=True)
+    assert act("read_file", {"path": str(big), "offset": 100, "limit": 50}) == "block"  # not earned
+    shunt._earned.add(str(big.resolve()))
+    assert act("read_file", {"path": str(big)}) == "block"  # whole file still blocked
+    assert act("read_file", {"path": str(big), "offset": 100, "limit": 50}) == "allow"
+
+
 @pytest.mark.parametrize("cmd,expected", [
+    # Same rules as Spotify's check-bash-read
     ("cat big.py", "block"),
+    ("cat -n big.py", "block"),
+    ("head -20 big.py", "block"),
+    ("tail big.py", "block"),
+    ("less big.py", "block"),
+    ("more big.py", "block"),
     ("cat small.py", "allow"),
-    ("head -20 big.py", "allow"),
-    ("head -n 5000 big.py", "block"),
+    ("cat big.py | grep x", "allow"),  # piped = targeted
+    ("cat big.py > out.txt", "allow"),  # redirect = not into context
+    ("sed -n 1,9000p big.py", "allow"),  # not gated
+    ("python3 -c \"print(open('big.py').read())\"", "allow"),  # not gated
+    ("grep -C 50 x big.py", "allow"),  # not gated
     ("wc -l big.py", "allow"),
-    ("sed -n 1,9000p big.py | less", "block"),
-    ("sed -n 10,40p big.py", "block"),  # ranged but not earned
-    ("python3 -c \"print(open('big.py').read())\"", "block"),
-    ("grep -C 50 x big.py", "block"),
-    ("grep -n x big.py", "allow"),
-    ("git status && cat < big.py", "block"),
-    ("sudo cat big.py", "block"),
     ("ls -la", "allow"),
 ])
 def test_terminal(files, cmd, expected):
     assert act("terminal", {"command": cmd}) == expected
 
 
-def test_terminal_ranged_after_bulk_read(files):
-    big, _, _ = files
-    shunt._earned.add(str(big.resolve()))
-    assert act("terminal", {"command": "sed -n 10,40p big.py"}) == "allow"
-    assert act("terminal", {"command": "sed -n 1,900p big.py"}) == "block"
-
-
-def test_execute_code(files):
-    assert act("execute_code", {"code": "print(open('big.py').read())"}) == "block"
-    assert act("execute_code", {"code": "print(1)"}) == "allow"
-
-
-def test_search_clamp(files):
-    r = shunt._on_pre_tool_call("search_files", {"pattern": "x", "context": 40})
-    assert r == {"action": "modify", "args": {"context": 5}}
+def test_execute_code_and_search_not_gated(files):
+    assert act("execute_code", {"code": "print(open('big.py').read())"}) == "allow"
+    assert shunt._on_pre_tool_call("search_files", {"pattern": "x", "context": 40}) is None
 
 
 def test_settings(files, tmp_path):

@@ -8,15 +8,13 @@ Your expensive main model shouldn't spend 30k tokens running `cat` on a 2,000-li
 
 1. **Gate (`pre_tool_call` hook).** Raw reads of files over `min_lines` (default 350) are blocked, and the block message tells the model to use `bulk_read`. The gate covers:
    - `read_file` on the whole file
-   - `terminal`: `cat`, `less`, `sed`, `awk`, `python -c "open(...)"`, `< file` redirects, `grep -C 50`, and more
-   - `execute_code` scripts that `open()` a large file by literal path
-   - `search_files` context, which is clamped
+   - `terminal` commands that start with `cat`, `head`, `tail`, `less` or `more` on a large file. Commands with a pipe or `>` redirect are allowed, as in Spotify's hook.
 2. **`bulk_read` tool.** `bulk_read(question, paths)` sends the line-numbered files plus the question to a cheap model, which returns terse `file:line` bullets.
-3. **Earned access.** Once `bulk_read` has covered a file, ranged reads (`offset`+`limit` ≤ `max_range`, or a small `sed -n A,Bp` / `head` / `tail`) are allowed, so the agent can still get exact text for edits. Oversized `limit`s are clamped, not refused.
+3. **Targeted reads pass.** As in Spotify's hook, a `read_file` with an `offset` or `limit` goes straight through, so the agent can get exact text for edits. Oversized `limit`s are clamped to `max_range`, not refused. Turn on `require_bulk_read_first` to block ranged reads until `bulk_read` has covered the file.
 
-Small files, targeted peeks (`head -20`), `wc -l`, and narrow searches are never touched.
+Small files, piped commands, `grep`, `sed`, `execute_code` and `search_files` are never touched.
 
-> This is a reasonable barrier, not a sandbox. `terminal` and `execute_code` can run arbitrary code, so a determined model can get around it. It's meant to make the cheap path the easy path.
+> This is a reasonable barrier, not a sandbox. Only `read_file` and plain `cat`/`head`/`tail`/`less`/`more` are gated, so a determined model can get around it. It's meant to make the cheap path the easy path.
 
 ## Install
 
@@ -56,9 +54,8 @@ All settings live under `plugins.entries.shunt.settings` and can be edited in th
 | `mode` | `enforce` | `enforce` blocks large raw reads. `warn` lets them through but appends a nudge. `off` disables gating (`bulk_read` still works). |
 | `min_lines` | `350` | Files with more lines than this count as large. |
 | `max_range` | `200` | Largest ranged read allowed on a large file. Bigger `read_file` limits are clamped to this. |
-| `require_bulk_read_first` | `true` | Blocks ranged reads of a large file until `bulk_read` has covered it. |
-| `gate_read_file` / `gate_terminal` / `gate_execute_code` / `gate_search` | `true` | Turns each gate on or off. |
-| `max_search_context` | `5` | Clamp for `search_files` context and the `grep -A/-B/-C` limit. |
+| `require_bulk_read_first` | `false` | Blocks ranged reads of a large file until `bulk_read` has covered it. |
+| `gate_read_file` / `gate_terminal` | `true` | Turns each gate on or off. |
 | `exempt_paths` | `[]` | Globs that are never gated, e.g. `["*.md", "**/CHANGELOG*"]`. |
 | `provider` / `model` | blank | Cheap reader model. Needs `plugins.entries.shunt.llm.allow_provider_override` / `allow_model_override: true`. Blank = the **Shunt bulk reader** auxiliary model. |
 | `max_tokens` | `4000` | Answer length cap. |
